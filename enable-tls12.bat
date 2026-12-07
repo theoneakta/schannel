@@ -5,6 +5,10 @@ rem Needed on Windows 7 / 2008 R2 / 2008 SP2 (2008 SP2 also needs update KB40192
 set S=HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.2\Client
 reg add "%S%" /v Enabled /t REG_DWORD /d 1 /f || goto :fail
 reg add "%S%" /v DisabledByDefault /t REG_DWORD /d 0 /f || goto :fail
+rem Server side too, for a tunnel running with --server
+set S=HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\TLS 1.2\Server
+reg add "%S%" /v Enabled /t REG_DWORD /d 1 /f || goto :fail
+reg add "%S%" /v DisabledByDefault /t REG_DWORD /d 0 /f || goto :fail
 
 reg add "HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319" /v SchUseStrongCrypto /t REG_DWORD /d 1 /f || goto :fail
 reg add "HKLM\SOFTWARE\Microsoft\.NETFramework\v4.0.30319" /v SystemDefaultTlsVersions /t REG_DWORD /d 1 /f || goto :fail
