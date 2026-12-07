@@ -26,7 +26,8 @@ Plain traffic only ever travels over loopback inside each machine.
 | XP / Server 2003 | **No** - use a gateway machine or stunnel instead | - |
 | Server 2008 SP2 | after update KB4019276 + `enable-tls12.bat` | 4.6 |
 | Windows 7 / 2008 R2 SP1 | after `enable-tls12.bat` | 4.8 |
-| 8.1 / 2012 R2 and newer | yes | 4.8 |
+| 8.1 / 2012 R2 – 2019 | yes | 4.8 |
+| Windows 11 / Server 2022 / **2025** | yes, plus TLS 1.3 (`--tls13`) - see [Server 2025](#server-side-on-windows-server-2025) | 4.8.1 built in |
 
 Windows 7 / 2008 R2 Schannel has no ECDHE-RSA with AES-GCM ciphers. A modern
 server that only allows those will refuse the handshake (the log shows it).
@@ -42,7 +43,8 @@ both have.
 | `enable-tls12.bat` | Registry: TLS 1.2 for Schannel (client + server) and .NET strong crypto (admin, reboot) |
 | `install-service.bat` | Creates and starts a service for one tunnel (admin) |
 | `uninstall-service.bat` | Stops and removes it (admin) |
-| `make-test-cert.ps1` | Self-signed test certificate for the server side (run on Windows 10 / 2016+) |
+| `make-test-cert.ps1` | Self-signed test certificate (RSA, or ECDSA with `-Ecdsa`) for the server side (run on Windows 10 / 2016+) |
+| `setup-server2025.ps1` | Server 2025/2022: checks Schannel and cipher suites for old clients, firewall rules (admin) |
 | `test-http.ps1` | Sends one HTTP request through the tunnel (testing against a web server) |
 
 ## Options
@@ -53,6 +55,7 @@ tlstunnel.exe <listenPort> <remoteHost> <remotePort> [options]
   --bind <ip>            address to listen on (default 127.0.0.1 client, 0.0.0.0 server)
   --console              run in this window instead of as a service
   --no-revocation        client mode: skip the revocation check (offline networks)
+  --tls13                also allow TLS 1.3 (Windows 11 / Server 2022 / 2025 only)
 ```
 
 ## Test 1 - client side against any HTTPS site
@@ -94,6 +97,46 @@ tlstunnel.exe 8443 app.example.com 9443 --console
 ```
 Point the old client app at `127.0.0.1:8443`. Both tunnel windows log the
 connection.
+
+## Server side on Windows Server 2025
+
+Server 2025 needs less than the old machines: Schannel has TLS 1.2 and 1.3 on
+(1.0/1.1 off) and .NET Framework 4.8.1 is built in. **Skip
+`enable-tls12.bat`.** What matters is that old clients find a cipher suite
+the server accepts.
+
+1. Copy the folder to `C:\tlstunnel` and run `build.bat`.
+2. Certificate - pick **ECDSA** if the clients are Windows 7 / 2008 R2:
+   with an ECDSA certificate they negotiate ECDHE-ECDSA AES-GCM; with RSA
+   they can only get ECDHE-RSA CBC or DHE-RSA GCM (the latter needs
+   KB2992611 on the client).
+   - Test: `make-test-cert.ps1 -DnsName app.example.com -Ecdsa` on the
+     server itself (it lands in Local Computer > Personal). Copy the `.cer` to
+     each client's *Trusted Root Certification Authorities*.
+   - Real use: request an ECDSA P-256 (or RSA 2048) certificate from your
+     internal CA with the name the clients use.
+3. As Administrator:
+   ```
+   powershell -ExecutionPolicy Bypass -File setup-server2025.ps1 -TunnelPort 9443 -AppPort 5000 -AllowFrom 192.0.2.10,192.0.2.0/24
+   ```
+   It lists the Schannel overrides and which old-client cipher suites are on,
+   allows the tunnel port only from the clients, and blocks the app port from
+   the network (the tunnel still reaches it over loopback). If a suite is
+   OFF and old clients fail with *no common algorithm*, re-run with
+   `-EnableWin7Suites` and reboot.
+   If other machines still need the old app port directly during a
+   migration, delete the `tlstunnel block app` firewall rule until they are
+   moved.
+4. Test in a window, then install as a service:
+   ```
+   tlstunnel.exe 9443 127.0.0.1 5000 --server <thumbprint> --console
+   install-service.bat TlsTunnel-AppSrv 9443 127.0.0.1 5000 --server <thumbprint>
+   ```
+   Add `--tls13` if some clients are modern too: old clients still get TLS
+   1.2, new ones get 1.3. Leave it off if every client is old.
+
+The log line for each connection shows what was negotiated, e.g.
+`Tls12, Aes256 256, hash Sha384, kx 44550` (44550 = ECDHE).
 
 ## Install as services
 
